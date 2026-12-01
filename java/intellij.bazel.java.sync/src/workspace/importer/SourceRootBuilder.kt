@@ -14,6 +14,7 @@ import com.intellij.platform.workspace.storage.url.VirtualFileUrlManager
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.bazel.config.BazelFeatureFlags
 import org.jetbrains.bazel.sync.workspace.languages.jvm.KotlinBuildTarget
+import org.jetbrains.bazel.sync.workspace.snapshot.hasTestlibSuffix
 import org.jetbrains.bazel.sync.workspace.snapshot.isTestTarget
 import org.jetbrains.bazel.workspace.ProjectViewGlobSet
 import org.jetbrains.bsp.protocol.BuildTarget
@@ -55,6 +56,8 @@ object SourceRootBuilder {
         generated = generated,
         rootType = when {
           target.isTestTarget() -> JAVA_TEST_SOURCE_ROOT_TYPE
+          // Snowflake: a testlib holds the sources of its no-source test target
+          target.label.hasTestlibSuffix() -> JAVA_TEST_SOURCE_ROOT_TYPE
           testSourcesGlob.matches(this) -> JAVA_TEST_SOURCE_ROOT_TYPE
           else -> JAVA_SOURCE_ROOT_TYPE
         },

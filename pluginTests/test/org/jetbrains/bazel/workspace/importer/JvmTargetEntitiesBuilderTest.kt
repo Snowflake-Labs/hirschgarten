@@ -51,6 +51,7 @@ import org.jetbrains.bazel.workspace.ProjectViewGlobSet
 import org.jetbrains.bazel.workspace.model.test.framework.createTestBuildTarget
 import org.jetbrains.bazel.workspace.model.test.framework.testLocations
 import org.jetbrains.bazel.workspacemodel.entities.BazelProjectEntitySource
+import org.jetbrains.bazel.workspacemodel.entities.bazelModuleExtension
 import org.jetbrains.bsp.protocol.BuildTarget
 import org.jetbrains.bsp.protocol.LibraryItem
 import org.jetbrains.bsp.protocol.OutputLocation
@@ -516,6 +517,24 @@ internal class JvmTargetEntitiesBuilderTest {
     val dependencies = storage.entities<ModuleEntity>().single().dependencies
     dependencies shouldContain SdkDependency(SdkId("test-project".projectNameToJdkName(javaHome), "JavaSDK"))
     dependencies shouldNotContain InheritedSdkDependency
+  }
+
+  // Snowflake: a testlib holds test sources, including files added to its module after sync
+  @Test
+  fun `testlib module uses test source roots`(): Unit = timeoutRunBlocking {
+    val sourcePath = testBazel.workspaceRoot.resolve("pkg").createDirectories().resolve("FooTest.java")
+    sourcePath.writeText("class FooTest {}")
+    val target = createTestBuildTarget(
+      id = Label.parse("//pkg:FooTest.testlib"),
+      kind = TargetKind(kind = "java_library", ruleType = RuleType.LIBRARY, languageClasses = setOf(JavaLanguageClass.JAVA)),
+      sources = listOf(sourcePath),
+      data = listOf(JvmBuildTarget()),
+    )
+
+    runImport(targets = listOf(target))
+
+    storage.entities<ModuleEntity>().single().bazelModuleExtension?.rootTypeId?.default shouldBe JAVA_TEST_SOURCE_ROOT_TYPE
+    storage.entities<SourceRootEntity>().map { it.rootTypeId }.toSet() shouldBe setOf(JAVA_TEST_SOURCE_ROOT_TYPE)
   }
 
   private fun javaLibrary(label: String): BuildTarget =

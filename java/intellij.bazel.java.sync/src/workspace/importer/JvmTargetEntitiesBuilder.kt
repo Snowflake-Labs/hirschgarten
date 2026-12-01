@@ -47,6 +47,7 @@ import org.jetbrains.bazel.sync.workspace.snapshot.FileToTargetMap
 import org.jetbrains.bazel.sync.workspace.snapshot.WorkspaceAspectIds
 import org.jetbrains.bazel.sync.workspace.snapshot.WorkspaceTargetKey
 import org.jetbrains.bazel.sync.workspace.snapshot.findBuildData
+import org.jetbrains.bazel.sync.workspace.snapshot.hasTestlibSuffix
 import org.jetbrains.bazel.target.baseDirectoryLocation
 import org.jetbrains.bazel.workspace.ProjectViewGlobSet
 import org.jetbrains.bazel.workspacemodel.entities.BazelDummyEntitySource
@@ -317,7 +318,9 @@ class JvmTargetEntitiesBuilder(private val ctx: ImportContext) {
       addAll(associatesDeps)
     }
 
-    val defaultRootTypeId = if (target.kind.ruleType == RuleType.TEST) JAVA_TEST_SOURCE_ROOT_TYPE else JAVA_SOURCE_ROOT_TYPE
+    // Snowflake: files added to a testlib module later must also land in a test source root
+    val defaultRootTypeId =
+      if (target.kind.ruleType == RuleType.TEST || target.label.hasTestlibSuffix()) JAVA_TEST_SOURCE_ROOT_TYPE else JAVA_SOURCE_ROOT_TYPE
     val moduleEntity = addModuleEntity(target, plan.moduleName, plan.resolvedDeps, defaultRootTypeId, deps, storage)
     addJavaModuleSettings(moduleEntity, plan.javaLangVersion, storage)
 
