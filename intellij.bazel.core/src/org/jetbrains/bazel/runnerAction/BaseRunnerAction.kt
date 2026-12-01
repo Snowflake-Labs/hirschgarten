@@ -34,7 +34,10 @@ abstract class BaseRunnerAction(
   suspend fun doPerformAction(project: Project) {
     try {
       val settings = getRunnerSettings() ?: return
-      RunManagerEx.getInstanceEx(project).setTemporaryConfiguration(settings)
+      val runManager = RunManagerEx.getInstanceEx(project)
+      runManager.setTemporaryConfiguration(settings)
+      // Snowflake: select it too, so "Rerun" and the run widget act on this configuration
+      runManager.selectedConfiguration = settings
       val runner = ProgramRunner.getRunner(executor.id, settings.configuration)
 
       if (runner != null) {
