@@ -94,7 +94,8 @@ internal class JvmTestCommandLineState(
   private val testRunner by lazy { BazelRunConfiguration.get(environment).getJvmTestRunnerExtension() }
   override val isIdBasedTestTree: Boolean get() = testRunner.isIdBasedTestTree
 
-  override fun transformTestParams(params: TestParams): TestParams = testRunner.transformTestParams(params)
+  override fun transformTestParams(params: TestParams): TestParams =
+    testRunner.transformTestParams(params.withSingleTargetJvmTestFlags()) // Snowflake
 
   override fun createAndAddTaskListener(handler: BazelProcessHandler): BazelTaskListener =
     testRunner.createTaskListener(handler, coverageReportListener)
