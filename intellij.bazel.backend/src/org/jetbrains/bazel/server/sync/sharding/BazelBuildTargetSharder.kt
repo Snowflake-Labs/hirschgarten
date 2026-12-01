@@ -29,7 +29,6 @@ import org.jetbrains.bazel.languages.projectview.targetShardSize
 import org.jetbrains.bazel.server.sync.sharding.WildcardTargetExpander.ExpandedTargetsResult
 import org.jetbrains.bsp.protocol.BazelTaskLogger
 import org.jetbrains.bsp.protocol.TaskId
-import kotlin.math.min
 
 /**
  * Max number of individual targets per Bazel build shard.
@@ -109,8 +108,12 @@ object BazelBuildTargetSharder {
       ) ?: ShardingApproach.QUERY_AND_SHARD
     } ?: ShardingApproach.QUERY_AND_SHARD
 
-  /** Number of individual targets per blaze build shard.  */
-  private fun getTargetShardSize(projectView: ProjectView): Int = min(projectView.targetShardSize, MAX_TARGET_SHARD_SIZE)
+  /**
+   * Number of individual targets per blaze build shard. The user's `target_shard_size` is honored as is:
+   * Bazel receives the targets through a target pattern file, so no command-line length limit applies,
+   * and an OOM during a shard build halves the shard size and retries.
+   */
+  private fun getTargetShardSize(projectView: ProjectView): Int = projectView.targetShardSize
 
   /**
    *  Expand wildcard target patterns into individual Bazel targets.
