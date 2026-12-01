@@ -51,6 +51,7 @@ import org.jetbrains.bazel.commons.BazelInfo
 import org.jetbrains.bazel.commons.RepoMapping
 import org.jetbrains.bazel.commons.RepoMappingDisabled
 import org.jetbrains.bazel.languages.projectview.IMPORT_DEPTH_KEY
+import org.jetbrains.bazel.languages.projectview.NON_BAZEL_PYTHON_DIRECTORIES_KEY
 import org.jetbrains.bazel.languages.projectview.ProjectView
 import org.jetbrains.bazel.magicmetamodel.formatAsLibraryName
 import org.jetbrains.bazel.magicmetamodel.formatAsModuleName
@@ -1016,6 +1017,65 @@ class PythonProjectSyncTest {
     )
     appModule.dependencies.filterIsInstance<LibraryDependency>().map { it.library }.toSet() shouldBe setOf(aaaLibrary.symbolicId)
   }
+
+  // Snowflake: non_bazel_python_directories fallback modules (NonBazelPythonModules)
+
+  @Test
+  fun `should create a fallback module for each non-Bazel Python directory`() {
+    val target = testPythonTarget("@@server//src:lib") { srcs("src/lib.py") }
+    val absoluteTools = testBazel.workspaceRoot.resolve("tools")
+
+    val diff = MutableEntityStorage.create()
+    runPythonImporter(
+      generateWorkspaceSnapshot(listOf(target), projectView = nonBazelPythonDirectoriesProjectView(Path.of("scripts"), absoluteTools)),
+      diff,
+    )
+
+    val modules = diff.entities(ModuleEntity::class.java).toList()
+    val expectedSdk = SdkDependency(SdkId(chooseSdkName(pythonBinary, testBazel.project.name), "Python SDK"))
+    for (directory in listOf(testBazel.workspaceRoot.resolve("scripts"), absoluteTools)) {
+      val module = modules.singleOrNull { it.name == "${testBazel.project.name}.python.${directory.fileName}" }
+      module.shouldNotBeNull()
+      module.type shouldBe null
+      module.dependencies shouldBe listOf(ModuleSourceDependency, expectedSdk)
+      val url = directory.toVirtualFileUrl(testBazel.virtualFileUrlManager)
+      module.contentRoots.map { it.url } shouldBe listOf(url)
+      module.contentRoots.single().sourceRoots.map { it.url to it.rootTypeId } shouldBe
+        listOf(url to SourceRootTypeId("python-source"))
+    }
+    modules.filter { it.type == ModuleTypeId(PYTHON_MODULE_ID) }.map { it.name } shouldBe
+      listOf(target.key.label.formatAsModuleName(testBazel.project))
+  }
+
+  @Test
+  fun `should not create a fallback module for a directory with Bazel Python sources`() {
+    val target = testPythonTarget("@@server//scripts:lib") { srcs("scripts/lib.py") }
+
+    val diff = MutableEntityStorage.create()
+    runPythonImporter(
+      generateWorkspaceSnapshot(listOf(target), projectView = nonBazelPythonDirectoriesProjectView(Path.of("scripts"), Path.of("scripts2"))),
+      diff,
+    )
+
+    diff.entities(ModuleEntity::class.java).map { it.name }.toSet() shouldBe setOf(
+      target.key.label.formatAsModuleName(testBazel.project),
+      "${testBazel.project.name}.python.scripts2",
+    )
+  }
+
+  @Test
+  fun `should not create fallback modules without non_bazel_python_directories`() {
+    val target = testPythonTarget("@@server//src:lib") { srcs("src/lib.py") }
+
+    val diff = MutableEntityStorage.create()
+    runPythonImporter(generateWorkspaceSnapshot(listOf(target)), diff)
+
+    diff.entities(ModuleEntity::class.java).map { it.name }.toList() shouldBe
+      listOf(target.key.label.formatAsModuleName(testBazel.project))
+  }
+
+  private fun nonBazelPythonDirectoriesProjectView(vararg directories: Path): ProjectView =
+    ProjectView(mapOf(NON_BAZEL_PYTHON_DIRECTORIES_KEY to directories.toList()), emptyList())
 
   private fun renderModuleLocationText(element: Any): String =
     ModuleRendererFactory.findInstance(element).getModuleTextWithIcon(element)!!.text

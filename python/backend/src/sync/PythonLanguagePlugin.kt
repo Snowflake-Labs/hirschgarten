@@ -51,7 +51,8 @@ class PythonLanguagePlugin : LanguagePlugin {
 
   override suspend fun createSyncConfigs(project: Project, projectView: ProjectView): List<WorkspaceSyncConfig> {
     val config = PythonWorkspaceSyncConfig
-    return listOf(config)
+    // Snowflake: non_bazel_python_directories, see NonBazelPythonModules
+    return listOf(config, NonBazelPythonDirectoriesSyncConfig.fromProjectView(projectView))
   }
 
   override suspend fun mapBuildTargetData(

@@ -10,5 +10,7 @@ internal class PythonWorkspaceTypeContributor : WorkspaceTypeContributor {
   override fun contribute(project: Project): List<WorkspaceTypeEntry> = buildList {
     type<PythonBuildTarget>()
     type<PythonWorkspaceSyncConfig>()
+    // Snowflake: non_bazel_python_directories
+    type<NonBazelPythonDirectoriesSyncConfig>()
   }
 }

@@ -284,6 +284,8 @@ internal class BazelPythonWorkspaceImporter(val context: WorkspaceImporterContex
         sourceDependencyLibraries = externalSourceDependenciesByTarget[targetKey].orEmpty().mapNotNull { sourceDependencyLibraries[it] },
       )
     }
+    // Snowflake: fallback modules for non_bazel_python_directories
+    NonBazelPythonModules.addModules(context, snapshot, builder, vfuManager, entitySource, allPythonTargets.values, defaultInterpreter)
     return WorkspaceImporterResult.Success
   }
 
