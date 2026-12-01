@@ -21,7 +21,8 @@ internal class JdkResolver(
     val allCandidates = allTargets.values.mapNotNull { resolveJdkData(it) }.toList()
     if (allCandidates.none()) return localJdkFallback()
     val bestJdk = allCandidates.sortByFrequency().maxBy { it.jdkType.priority }
-    return Jdk(bestJdk.javaHome)
+    // Snowflake: the module JDK name and the registered SDK are both derived from this path, so resolve it once here.
+    return Jdk(JvmWrapperJdkHomeResolver.resolve(bestJdk.javaHome))
   }
 
   private fun resolveJdkData(target: BuildTarget): JdkCandidate? {
