@@ -98,5 +98,7 @@
 
   <extensions defaultExtensionNs="org.jetbrains.bazel">
     <projectViewSectionProvider implementation="org.jetbrains.bazel.languages.projectview.DefaultProjectViewSectionProvider"/>
+    <!-- Snowflake: fork-owned sections (non_bazel_python_directories) -->
+    <projectViewSectionProvider implementation="org.jetbrains.bazel.languages.projectview.SnowflakeProjectViewSectionProvider"/>
   </extensions>
 </idea-plugin>
