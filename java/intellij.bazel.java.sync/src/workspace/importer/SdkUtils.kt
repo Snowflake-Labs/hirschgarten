@@ -44,10 +44,9 @@ internal object SdkUtils {
           invalidJdks.forEach { sdkTable.removeJdk(it) }
         }
       }
-
-    // We don't need the project SDK anyway. If the user sets it manually, it can cause red code, so remove it upon sync.
-    val rootManager = ProjectRootManager.getInstance(project)
-    edtWriteAction { rootManager.projectSdk = null }
+    // Snowflake: upstream clears the project SDK here. Modules on the default JDK inherit the project SDK
+    // (see ImportContext.inheritDefaultJdk) and setProjectSdk() restores it after the JDKs are registered,
+    // so clearing it would only cause an extra roots change on every sync.
   }
 
   private fun isValidJdk(sdk: Sdk): Boolean {
@@ -59,6 +58,15 @@ internal object SdkUtils {
   fun getProjectJdkOrMostRecentJdk(project: Project): Sdk? =
     ProjectRootManager.getInstance(project).projectSdk?.takeIf { it.sdkType == javaSdkInstance }
       ?: getMostRecentJdk()
+
+  suspend fun setProjectSdk(project: Project, jdkName: String?) {
+    if (jdkName == null) return
+    val sdk = ProjectJdkTable.getInstance().findJdk(jdkName, javaSdkInstance.name) ?: return
+    val rootManager = ProjectRootManager.getInstance(project)
+    if (rootManager.projectSdk != sdk) {
+      edtWriteAction { rootManager.projectSdk = sdk }
+    }
+  }
 
   private fun getMostRecentJdk(): Sdk? = getAllAvailableJdks().maxWithOrNull(javaSdkInstance.comparator)
 

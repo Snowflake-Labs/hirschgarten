@@ -5,6 +5,7 @@ import com.intellij.java.workspace.entities.javaSettings
 import com.intellij.openapi.roots.DependencyScope
 import com.intellij.platform.util.progress.RawProgressReporter
 import com.intellij.platform.workspace.jps.entities.ExternalSystemModuleOptionsEntity
+import com.intellij.platform.workspace.jps.entities.InheritedSdkDependency
 import com.intellij.platform.workspace.jps.entities.ModuleDependency
 import com.intellij.platform.workspace.jps.entities.ModuleDependencyItem
 import com.intellij.platform.workspace.jps.entities.ModuleEntity
@@ -79,6 +80,12 @@ class ImportContext(
   val projectName: String,
   val projectBasePath: Path,
   val defaultJdkName: String?,
+  /**
+   * Snowflake: modules whose JDK is [defaultJdkName] inherit the project SDK instead of declaring their own
+   * `SdkDependency`; the importer sets the project SDK to [defaultJdkName]. Requires the SDK table, so it is
+   * off in environments without one (e.g. LSP), where the project SDK is never set.
+   */
+  val inheritDefaultJdk: Boolean = false,
   val testSourcesGlob: ProjectViewGlobSet,
   val fileToTargets: FileToTargetMap,
   val virtualFileUrlManager: VirtualFileUrlManager,
@@ -291,12 +298,7 @@ class JvmTargetEntitiesBuilder(private val ctx: ImportContext) {
   private fun writeWithoutSources(target: BuildTarget, plan: TargetPlan.WithoutSources, storage: MutableEntityStorage) {
     // matches JavaModuleWithoutSourcesUpdater: only [SdkDep] as base, no ModuleSourceDependency
     // (sourceless modules don't own a source root, so no module-source-dependency).
-    val baseDeps = if (plan.jdkName != null) {
-      listOf(SdkDependency(SdkId(plan.jdkName, "JavaSDK")))
-    }
-    else {
-      emptyList()
-    }
+    val baseDeps = listOfNotNull(jdkDependency(plan.jdkName))
     val deps = baseDeps + dependenciesAsItems(plan.moduleName, plan.resolvedDeps, scalaSdkDep = null)
     addModuleEntity(target, plan.moduleName, plan.resolvedDeps, JAVA_SOURCE_ROOT_TYPE, deps, storage)
   }
@@ -403,9 +405,13 @@ class JvmTargetEntitiesBuilder(private val ctx: ImportContext) {
 
   private fun baseDependencies(jdkName: String?): List<ModuleDependencyItem> = buildList {
     add(ModuleSourceDependency)
-    if (jdkName != null) {
-      add(SdkDependency(SdkId(jdkName, "JavaSDK")))
-    }
+    jdkDependency(jdkName)?.let(::add)
+  }
+
+  private fun jdkDependency(jdkName: String?): ModuleDependencyItem? = when {
+    jdkName == null -> null
+    ctx.inheritDefaultJdk && jdkName == ctx.defaultJdkName -> InheritedSdkDependency
+    else -> SdkDependency(SdkId(jdkName, "JavaSDK"))
   }
 
   private fun dependenciesAsItems(

@@ -125,6 +125,11 @@ internal class JavaBazelWorkspaceImporter(val context: WorkspaceImporterContext)
           javaHome = it,
         )
       }
+      // Snowflake: after addJdkIfNeeded so the default JDK is already in the table; modules inherit it.
+      // Without JVM modules nothing inherits, so leave the project SDK alone.
+      if (plan.moduleKeys.isNotEmpty()) {
+        SdkUtils.setProjectSdk(context.project, defaultJdkName)
+      }
     }
 
     JavacConfiguration.getOptions(context.project, JavacConfiguration::class.java).ADDITIONAL_OPTIONS_OVERRIDE =
@@ -150,6 +155,7 @@ internal class JavaBazelWorkspaceImporter(val context: WorkspaceImporterContext)
       projectName = commonSyncConfig.projectName,
       projectBasePath = commonSyncConfig.projectRootDir,
       defaultJdkName = defaultJdkName,
+      inheritDefaultJdk = context.capabilities.supportSdkTable,
       testSourcesGlob = ProjectViewGlobSet.of(commonSyncConfig.projectRootDir, javaSyncConfig.testSourcesPatterns),
       fileToTargets = snapshot.fileToTarget,
       virtualFileUrlManager = context.vfuManager,

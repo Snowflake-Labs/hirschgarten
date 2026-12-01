@@ -2,9 +2,12 @@ package org.jetbrains.bazel.workspace.importer
 
 import com.intellij.java.workspace.entities.javaSettings
 import com.intellij.platform.workspace.jps.entities.ContentRootEntity
+import com.intellij.platform.workspace.jps.entities.InheritedSdkDependency
 import com.intellij.platform.workspace.jps.entities.LibraryEntity
 import com.intellij.platform.workspace.jps.entities.ModuleDependency
 import com.intellij.platform.workspace.jps.entities.ModuleEntity
+import com.intellij.platform.workspace.jps.entities.SdkDependency
+import com.intellij.platform.workspace.jps.entities.SdkId
 import com.intellij.platform.workspace.jps.entities.SourceRootEntity
 import com.intellij.platform.workspace.storage.MutableEntityStorage
 import com.intellij.platform.workspace.storage.entities
@@ -61,6 +64,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private val FOO_BAR: Label = Label.parse("//foo:bar")
+private const val DEFAULT_JDK = "test-project-jdk-12345"
 
 @BazelTestApplication
 internal class JvmTargetEntitiesBuilderTest {
@@ -483,6 +487,44 @@ internal class JvmTargetEntitiesBuilderTest {
     )
   }
 
+  @Test
+  fun `modules on the default JDK inherit the project SDK`(): Unit = timeoutRunBlocking {
+    runImport(targets = listOf(javaLibrary("//foo")), defaultJdkName = DEFAULT_JDK, inheritDefaultJdk = true)
+
+    val dependencies = storage.entities<ModuleEntity>().single().dependencies
+    dependencies shouldContain InheritedSdkDependency
+    dependencies.filterIsInstance<SdkDependency>() shouldHaveSize 0
+  }
+
+  @Test
+  fun `modules declare the default JDK explicitly without SDK table support`(): Unit = timeoutRunBlocking {
+    runImport(targets = listOf(javaLibrary("//foo")), defaultJdkName = DEFAULT_JDK, inheritDefaultJdk = false)
+
+    val dependencies = storage.entities<ModuleEntity>().single().dependencies
+    dependencies shouldContain SdkDependency(SdkId(DEFAULT_JDK, "JavaSDK"))
+    dependencies shouldNotContain InheritedSdkDependency
+  }
+
+  @Test
+  fun `modules on a non-default JDK keep their own SDK dependency`(): Unit = timeoutRunBlocking {
+    val target = javaLibrary("//foo")
+    val javaHome = Path("/opt/jdk-other")
+    val resolved = defaultResolved(listOf(target)).mapValues { (_, it) -> it.copy(javaHome = javaHome) }
+
+    runImport(targets = listOf(target), resolved = resolved, defaultJdkName = DEFAULT_JDK, inheritDefaultJdk = true)
+
+    val dependencies = storage.entities<ModuleEntity>().single().dependencies
+    dependencies shouldContain SdkDependency(SdkId("test-project".projectNameToJdkName(javaHome), "JavaSDK"))
+    dependencies shouldNotContain InheritedSdkDependency
+  }
+
+  private fun javaLibrary(label: String): BuildTarget =
+    createTestBuildTarget(
+      id = Label.parse(label),
+      kind = TargetKind(kind = "java_library", ruleType = RuleType.LIBRARY, languageClasses = setOf(JavaLanguageClass.JAVA)),
+      data = listOf(JvmBuildTarget()),
+    )
+
   private fun moduleNames(): List<String> = storage.entities<ModuleEntity>().toList().map { it.name }
 
   private fun kotlinTarget(
@@ -512,6 +554,8 @@ internal class JvmTargetEntitiesBuilderTest {
   private suspend fun runImport(
     targets: List<BuildTarget>,
     resolved: Map<WorkspaceTargetKey, JvmResolvedTarget> = defaultResolved(targets),
+    defaultJdkName: String? = null,
+    inheritDefaultJdk: Boolean = false,
   ) {
     val plan = JvmImportPlan(rawTargets = targets, jvmResolved = resolved, resolveLocation = ::resolveProjectLocation)
     val naming = GlobalNamingContextBuilder.create(RepoMappingDisabled)
@@ -524,7 +568,8 @@ internal class JvmTargetEntitiesBuilderTest {
       repoMapping = RepoMappingDisabled,
       projectName = "test-project",
       projectBasePath = testBazel.workspaceRoot,
-      defaultJdkName = null,
+      defaultJdkName = defaultJdkName,
+      inheritDefaultJdk = inheritDefaultJdk,
       testSourcesGlob = ProjectViewGlobSet.of(testBazel.workspaceRoot, emptyList()),
       fileToTargets = FileToTargetMap.EMPTY,
       virtualFileUrlManager = testBazel.virtualFileUrlManager,
