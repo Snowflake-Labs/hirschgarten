@@ -365,5 +365,30 @@ class FirstPhaseTargetToBspMapperTest {
         .tags
         .shouldBeEmpty()
     }
+
+    @Test
+    fun `should drop java_incremental_library shards but keep the umbrella`() {
+      // given
+      val targets =
+        listOf(
+          createMockTarget(
+            name = "//lib",
+            kind = "java_library",
+            tags = listOf("umbrella"),
+          ),
+          createMockTarget(
+            name = "//lib:lib_shard_0",
+            kind = "java_library",
+            tags = listOf("shard"),
+          ),
+        )
+
+      // when
+      val mapper = PhasedBazelProjectMapper(BazelPathsResolver(testBazel.bazelInfo), ProjectView(emptyMap(), emptyList()))
+      val resultTargets = mapper.mapTargets(targets.associateBy { Label.parse(it.rule.name) })
+
+      // then
+      resultTargets.map { it.id.toString() } shouldContainExactlyInAnyOrder listOf("@//lib")
+    }
   }
 }

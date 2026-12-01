@@ -44,6 +44,7 @@ class PhasedBazelProjectMapper(
         .filter { it.isSupported() }
         .filter { shouldSyncManualTargets || !it.isManual }
         .filterNot { it.isNoIde }
+        .filterNot { isJavaIncrementalLibraryShard(it.tags) }
         .map { it.toBspBuildTarget(targets) }
         .toList()
     return targets

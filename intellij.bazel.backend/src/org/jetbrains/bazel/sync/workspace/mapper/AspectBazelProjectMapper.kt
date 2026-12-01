@@ -61,6 +61,9 @@ class AspectBazelProjectMapper(
           if (isBazelBsp) {
             return@mapNotNullConcurrent null
           }
+          if (isJavaIncrementalLibraryShard(target.tagsList)) {
+            return@mapNotNullConcurrent null
+          }
           createWorkspaceTarget(target = target, build = build, taskId = taskId)
         }
         .toList()
