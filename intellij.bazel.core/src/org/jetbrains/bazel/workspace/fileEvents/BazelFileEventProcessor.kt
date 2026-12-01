@@ -54,6 +54,7 @@ import org.jetbrains.bazel.sync.ProjectSyncService
 import org.jetbrains.bazel.sync.environment.bazelProjectInfo
 import org.jetbrains.bazel.sync.status.SyncStatusService
 import org.jetbrains.bazel.sync.workspace.persistence.WorkspaceSnapshotService
+import org.jetbrains.bazel.sync.workspace.snapshot.remapTestlibOwners
 import org.jetbrains.bazel.target.ModuleTargetService
 import org.jetbrains.bazel.target.targetStorage
 import org.jetbrains.bazel.taskEvents.BazelTaskEventsService
@@ -392,7 +393,8 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
         val addedFileUrl = addedFile?.let { context.urlManager.fromPath(it.toString()) }
 
         val oldTargets: Set<Label> = removedFile?.let { targetUtils.getTargetsForPath(it) }?.toSet() ?: emptySet()
-        val newTargets: Set<Label> = addedFile?.let { targetsByPath[it] }?.toSet() ?: emptySet()
+        // Snowflake: a file evaluated to a no-source test macro belongs to its testlib
+        val newTargets: Set<Label> = addedFile?.let { targetsByPath[it] }?.let { targetUtils.remapTestlibOwners(it) }?.toSet() ?: emptySet()
 
         if (removedFile != null && oldTargets.isNotEmpty() && visitedRemovedPaths.add(removedFile)) {
           targetUtils.removeFileToTargetIdEntry(removedFile)

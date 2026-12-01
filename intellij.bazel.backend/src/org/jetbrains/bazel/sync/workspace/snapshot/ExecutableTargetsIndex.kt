@@ -44,7 +44,9 @@ object ExecutableTargetsIndexBuilder {
       .mapNotNull { byKey[it] }
       .toList()
     val labelToTarget = imported.associateByTo(HashMap(imported.size)) { it.id }
-    return ExecutableTargetsComputer.calculateExecutableTargets(targets = imported, labelToTargetInfo = labelToTarget)
+    val executableTargets = ExecutableTargetsComputer.calculateExecutableTargets(targets = imported, labelToTargetInfo = labelToTarget)
       .mapKeys { (k, _) -> k as Label }
+    // Snowflake: testlib sources run through the no-source test target that owns the testlib
+    return withTestlibOwners(executableTargets, imported)
   }
 }
