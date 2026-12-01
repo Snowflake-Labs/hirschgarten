@@ -56,10 +56,15 @@ internal class ImportRunConfigurationsSyncHook : ProjectSyncHook {
   private fun importRunConfiguration(project: Project, runConfigurationPath: Path): RunnerAndConfigurationSettings? {
     val runConfigurationXml = getConfigurationElement(JDOMUtil.load(runConfigurationPath)) ?: return null
     val settings =
-      if (checkNotNull(runConfigurationXml.getAttributeValue("type")) == GOOGLE_BAZEL_RUN_CONFIG_TYPE) {
-        loadGoogleBazelRunConfiguration(project, runConfigurationXml)
-      } else {
-        loadRunConfigurationXmlNormally(project, runConfigurationXml)
+      when (checkNotNull(runConfigurationXml.getAttributeValue("type"))) {
+        GOOGLE_BAZEL_RUN_CONFIG_TYPE -> loadGoogleBazelRunConfiguration(project, runConfigurationXml)
+        // Snowflake: shell script configurations shared with Google's plugin also use $PROJECT_DIR$/..
+        SnowflakeRunConfigurationXml.SHELL_SCRIPT_RUN_CONFIG_TYPE ->
+          loadRunConfigurationXmlNormally(
+            project,
+            SnowflakeRunConfigurationXml.rewriteShellScriptPaths(runConfigurationXml) { it.replaceProjectDir(project) },
+          )
+        else -> loadRunConfigurationXmlNormally(project, runConfigurationXml)
       }
     return settings
   }
@@ -78,7 +83,7 @@ internal class ImportRunConfigurationsSyncHook : ProjectSyncHook {
     val googleHandlerId: String = checkNotNull(blazeSettings.getAttributeValue("handler-id"))
     val bazelCommand: String = checkNotNull(blazeSettings.getAttributeValue("blaze-command"))
     val target = Label.parse(checkNotNull(blazeSettings.getChild("blaze-target")).text)
-    val additionalBazelParams = blazeSettings.getChild("blaze-user-flag")?.text?.replaceProjectDir(project)
+    val additionalBazelParams = SnowflakeRunConfigurationXml.blazeUserFlags(blazeSettings) { it.replaceProjectDir(project) } // Snowflake
     val programArguments = blazeSettings.getChild("blaze-user-exe-flag")?.text?.replaceProjectDir(project)
 
     val envsMap =
@@ -105,6 +110,12 @@ internal class ImportRunConfigurationsSyncHook : ProjectSyncHook {
     (state as? HasEnv)?.env?.set(EnvironmentVariablesData.create(envsMap, true))
 
     runManager.addConfiguration(settings)
+    // Snowflake: keep the configuration's before-run tasks, except Google's own build task
+    runConfigurationXml.getChild("method")?.let { method ->
+      RunManagerImpl.getInstanceImpl(project).readBeforeRunTasks(method, settings, configuration)
+      configuration.beforeRunTasks = configuration.beforeRunTasks
+        .filterNot { it.providerId.toString() == SnowflakeRunConfigurationXml.GOOGLE_BAZEL_BEFORE_RUN_TASK_ID }
+    }
     return settings
   }
 
