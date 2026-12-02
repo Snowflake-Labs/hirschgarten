@@ -1,7 +1,9 @@
 package org.jetbrains.bazel.sync.sharding
 
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import org.jetbrains.bazel.label.Label
 import org.jetbrains.bazel.server.sync.sharding.BazelBuildTargetSharder
 import org.junit.jupiter.api.Test
@@ -60,7 +62,7 @@ class BazelBuildTargetSharderTest {
 
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(listOf(mainTarget, canonicalTarget, apparentTarget), softShardSize = 100)
+        .calculateTargetBatches(listOf(mainTarget, canonicalTarget, apparentTarget), shardSize = 100)
 
     batches shouldHaveSize 3
     batches.forEach { it shouldHaveSize 1 }
@@ -68,13 +70,13 @@ class BazelBuildTargetSharderTest {
   }
 
   @Test
-  fun `a batch of one repository still fills up to the soft shard size`() {
+  fun `a batch of one repository still fills up to the shard size`() {
     val mainTargets = listOf(Label.parse("//a:a"), Label.parse("//b:b"))
     val otherTargets = listOf(Label.parse("@@other//a:a"), Label.parse("@@other//b:b"))
 
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(mainTargets + otherTargets, softShardSize = 4)
+        .calculateTargetBatches(mainTargets + otherTargets, shardSize = 4)
 
     batches shouldContainExactly listOf(mainTargets, otherTargets)
   }
@@ -88,29 +90,42 @@ class BazelBuildTargetSharderTest {
 
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(packageTargets, softShardSize = 2)
+        .calculateTargetBatches(packageTargets, shardSize = 3)
 
     batches shouldHaveSize 1
     batches.single() shouldContainExactly packageTargets.sorted()
   }
 
+  // Snowflake: the shard size is a hard limit, so a package larger than it is split
   @Test
-  fun `a package that passes the soft shard size does not take the next package`() {
+  fun `a package larger than the shard size is split at the shard size`() {
     val bigPackage = listOf(Label.parse("//a:one"), Label.parse("//a:two"), Label.parse("//a:three"))
     val nextPackage = listOf(Label.parse("//b:one"))
 
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(bigPackage + nextPackage, softShardSize = 2)
+        .calculateTargetBatches(bigPackage + nextPackage, shardSize = 2)
 
-    batches shouldContainExactly listOf(bigPackage.sorted(), nextPackage)
+    batches shouldContainExactly listOf(bigPackage.sorted().take(2), bigPackage.sorted().drop(2), nextPackage)
+  }
+
+  @Test
+  fun `no batch is larger than the shard size`() {
+    val targets = (1..25).map { Label.parse("//big:t$it") } + (1..7).map { Label.parse("//small$it:t") }
+
+    val batches =
+      BazelBuildTargetSharder
+        .calculateTargetBatches(targets, shardSize = 10)
+
+    batches.map { it.size }.max() shouldBe 10
+    batches.flatten() shouldContainExactlyInAnyOrder targets
   }
 
   @Test
   fun `a batch takes several small packages`() {
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(listOf(targetA, targetB, targetC), softShardSize = 2)
+        .calculateTargetBatches(listOf(targetA, targetB, targetC), shardSize = 2)
 
     batches shouldContainExactly listOf(listOf(targetA, targetB), listOf(targetC))
   }
@@ -122,7 +137,7 @@ class BazelBuildTargetSharderTest {
 
     val batches =
       BazelBuildTargetSharder
-        .calculateTargetBatches(listOf(parentTarget, childTarget), softShardSize = 1)
+        .calculateTargetBatches(listOf(parentTarget, childTarget), shardSize = 1)
 
     batches shouldHaveSize 2
     batches.flatten() shouldContainExactly listOf(childTarget, parentTarget)
@@ -130,13 +145,13 @@ class BazelBuildTargetSharderTest {
 
   @Test
   fun `no target gives no batch`() {
-    BazelBuildTargetSharder.calculateTargetBatches(emptyList(), softShardSize = 10) shouldHaveSize 0
+    BazelBuildTargetSharder.calculateTargetBatches(emptyList(), shardSize = 10) shouldHaveSize 0
   }
 
   @Test
   fun `a shard size of zero is rejected`() {
     assertThrows<IllegalArgumentException> {
-      BazelBuildTargetSharder.calculateTargetBatches(listOf(targetA), softShardSize = 0)
+      BazelBuildTargetSharder.calculateTargetBatches(listOf(targetA), shardSize = 0)
     }
   }
 }

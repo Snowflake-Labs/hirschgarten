@@ -26,7 +26,7 @@ module, run-config tweaks). See "Not ported" for what was left out.
 |---|---|---|
 | Fix open-source Bazel build | repin `maven_install.json` (stale upstream signature); `versions.bzl` → 263, `2026.3.3-sf0` | build fixes |
 | Drop java_incremental_library shards | filter `shard`-tagged targets in `AspectBazelProjectMapper.mapTargets` and `PhasedBazelProjectMapper` | 89b3515cf, 94dc00e85, 93692ad79, 56c4d4533 |
-| Honor target_shard_size | `getTargetShardSize` returns the user's value; upstream's `MAX_TARGET_SHARD_SIZE` stays for `batchPackagesOfOneRepository` | 7d117b03e |
+| Honor target_shard_size | `getTargetShardSize` returns the user's value, and it is a hard limit per batch as on 261: `batchPackagesOfOneRepository` still packs whole packages, but splits a package larger than `target_shard_size` at that size (upstream's fixed 10000 `MAX_TARGET_SHARD_SIZE` is gone) | 7d117b03e |
 | Prune SDK jars in pluginTests deps | two jars no longer in SDK 263.8311.4 | — |
 | Inherit the project SDK | `InheritedSdkDependency` for modules on the default JDK; project SDK set after `addJdkIfNeeded`; `cleanUpInvalidJdks` no longer clears it | 9026aed27, d1183a25d, ea6ddf3c7 |
 | Resolve JVM wrapper JDK home | `JvmWrapperJdkHomeResolver`, called from `JdkResolver.resolve()` | a4d018f77, 5912181d7, ea6ddf3c7 (symlink) |

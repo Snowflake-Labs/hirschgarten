@@ -31,11 +31,6 @@ import org.jetbrains.bsp.protocol.BazelTaskLogger
 import org.jetbrains.bsp.protocol.TaskId
 
 /**
- * Max number of individual targets per Bazel build shard.
- */
-private const val MAX_TARGET_SHARD_SIZE = 10000
-
-/**
  * number of packages per bazel query shard
  */
 internal const val PACKAGE_SHARD_SIZE = 500
@@ -179,10 +174,10 @@ object BazelBuildTargetSharder {
   fun shardTargetsToBatches(
     targets: Collection<Label>,
     excludes: Collection<Label>,
-    softShardSize: Int,
+    shardSize: Int,
   ): List<TargetCollection> {
     val exactExcludes = excludes.filterNotTo(HashSet()) { it.isWildcard }
-    val targetBatches = calculateTargetBatches(targets - exactExcludes, softShardSize)
+    val targetBatches = calculateTargetBatches(targets - exactExcludes, shardSize)
     return targetBatches.map { batch ->
       TargetCollection(
         values = batch,
@@ -201,36 +196,36 @@ object BazelBuildTargetSharder {
    * - A batch keeps the targets of one package together. Targets in a package share their load and
    *   analysis work.
    *
-   * Therefore [softShardSize] is a goal, not a limit. A batch takes one more package only while it
-   * stays at or below the goal, but a single package larger than the goal still goes into one batch.
-   * [MAX_TARGET_SHARD_SIZE] is the true limit. A package above it is split, because a batch that
-   * large risks an OOM.
+   * Snowflake: [shardSize] (the project view's `target_shard_size`) is a hard limit, as on 261. A batch
+   * takes one more package only while it stays at or below the limit, and a package larger than the
+   * limit is split into batches of [shardSize]. Upstream treated the size as a goal and split only
+   * packages above a fixed 10000 targets, so one large package could exceed the configured size.
    */
-  fun calculateTargetBatches(targets: Collection<Label>, softShardSize: Int): List<List<Label>> {
-    require(softShardSize > 0) { "The shard size must be greater than zero, but it is $softShardSize" }
+  fun calculateTargetBatches(targets: Collection<Label>, shardSize: Int): List<List<Label>> {
+    require(shardSize > 0) { "The shard size must be greater than zero, but it is $shardSize" }
     return targets
       .sorted()
       .groupBy { label -> (label as? ResolvedLabel)?.repo }
       .values
-      .flatMap { repositoryTargets -> batchPackagesOfOneRepository(repositoryTargets, softShardSize) }
+      .flatMap { repositoryTargets -> batchPackagesOfOneRepository(repositoryTargets, shardSize) }
   }
 
   /**
    * Puts the packages of one repository into batches. Keeps the targets of a package together, and
-   * fills a batch up to [softShardSize].
+   * fills a batch up to [shardSize].
    */
-  private fun batchPackagesOfOneRepository(targets: List<Label>, softShardSize: Int): List<List<Label>> {
+  private fun batchPackagesOfOneRepository(targets: List<Label>, shardSize: Int): List<List<Label>> {
     val batches = mutableListOf<List<Label>>()
     var batch = mutableListOf<Label>()
     for (packageTargets in targets.groupBy { label -> label.packagePath }.values) {
-      val splitPackage = packageTargets.size > MAX_TARGET_SHARD_SIZE
-      val batchIsFull = batch.size + packageTargets.size > softShardSize
+      val splitPackage = packageTargets.size > shardSize
+      val batchIsFull = batch.size + packageTargets.size > shardSize
       if (batch.isNotEmpty() && (splitPackage || batchIsFull)) {
         batches.add(batch)
         batch = mutableListOf()
       }
       if (splitPackage) {
-        batches.addAll(packageTargets.chunked(MAX_TARGET_SHARD_SIZE))
+        batches.addAll(packageTargets.chunked(shardSize))
       } else {
         batch.addAll(packageTargets)
       }
