@@ -60,6 +60,7 @@ import org.jetbrains.bazel.sync.projectStructure.ProjectModelApplicationTask
 import org.jetbrains.bazel.sync.projectSyncHooks
 import org.jetbrains.bazel.sync.status.SyncAlreadyInProgressException
 import org.jetbrains.bazel.sync.status.SyncStatusService
+import org.jetbrains.bazel.sync.status.publishFullSyncResult
 import org.jetbrains.bazel.sync.workspace.importer.WorkspaceEnvironmentCapabilities
 import org.jetbrains.bazel.sync.workspace.importer.WorkspaceImporterHelper
 import org.jetbrains.bazel.sync.workspace.persistence.WorkspaceSnapshotService
@@ -139,6 +140,7 @@ class ProjectSyncTask(
     }
 
     onSyncTaskStarted(taskId)
+    val syncStartNanos = System.nanoTime() // Snowflake: FullSyncResultListener duration
 
     // The status service publishes this result to everyone who waits for the end of the sync.
     var endResult = ProjectSyncResult(ProjectSyncCompletionResult.FAILURE)
@@ -242,6 +244,8 @@ class ProjectSyncTask(
     }
     finally {
       SyncStatusService.getInstance(project).finishSync(endResult.toOutcome())
+      // Snowflake: sync metrics for Snowjet; a failing subscriber is logged and cannot break the sync
+      publishFullSyncResult(project, scope, phase, buildProject, endResult.toOutcome(), syncStartNanos)
     }
   }
 
