@@ -1,0 +1,14 @@
+--- a/private/rules/java_resource_jar.bzl
++++ b/private/rules/java_resource_jar.bzl
+@@ -22,6 +22,11 @@
+     entries = {}
+     for file in ctx.files.srcs:
+         path = artifact_location.from_file(file).relative_path
++
++        # Snowflake: when this module is consumed as an external dependency, the relative path keeps the
++        # "external/<repo>/" prefix, so deploy.kt's getResourceAsStream("/archive_ide.zip") finds nothing
++        if path.startswith("external/"):
++            path = "/".join(path.split("/")[2:])
+         if path in entries:
+             fail("conflicting resources for %s: %s and %s" % (path, entries[path].path, file.path))
+ 

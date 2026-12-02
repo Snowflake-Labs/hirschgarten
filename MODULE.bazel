@@ -18,6 +18,9 @@ bazel_dep(name = "intellij_aspect_sdk")
 git_override(
     module_name = "intellij_aspect_sdk",
     commit = "7a2dc9bdd3f75f135b1a79695fb8685f2fdb6362",
+    # Snowflake: put the bundled aspect resources at the jar root; see the patch for details
+    patch_strip = 1,
+    patches = ["//third_party/intellij_aspect_sdk:resource_jar_paths.patch"],
     remote = "https://github.com/JetBrains/intellij-aspect.git",
 )
 
