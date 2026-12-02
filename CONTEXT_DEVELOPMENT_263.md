@@ -97,6 +97,11 @@ module, run-config tweaks). See "Not ported" for what was left out.
 
 ### Building and testing
 - `bazel build //:plugin-bazel_zip` → `out/bazel-bin/plugin-bazel.zip`.
+- The zip leaves out the `intellij.bazel.clion.*` modules, so `intellij.bazel.plugin/BUILD` strips them from
+  `plugin.xml` (otherwise: "Fail to load plugin descriptor"). To smoke-test a zip, start the Bazel-downloaded
+  IU SDK (`$(bazel info output_base)/external/+http_archive+intellij_ce_2026_3`) headless with
+  `IDEA_JDK=<remotejdk25>` and the zip unpacked into `idea.plugins.path`, e.g. `bin/idea.sh format -allowDefaults <file>`,
+  then look for `Loaded custom plugins: Bazel` in `idea.log`.
 - `//pluginTests:pluginTests_test` does not compile against the open-source SDK upstream:
   `StarlarkLexerPropertyTest` lacks jetCheck, `GoUtil` and the `redcodes/Go*Test` files lack Go
   inspections, and `BazelCreateJavaClassActionAvailabilityOverrideTest` also fails. Move those files
