@@ -19,8 +19,9 @@ import org.jetbrains.bazel.workspace.fileEvents.BazelFileEventProcessorResult
  * - a file that the evaluation finds only in a `resources` attribute is resolved like an unknown file, instead of
  *   being skipped.
  *
- * Directories, invalid files and files outside the project are ignored. A file whose target is not synced yet is not
- * assigned until the next sync.
+ * When a submitted source file is still in no module after the processing, for example because its target is new,
+ * the plugin starts one files-scoped partial sync for those files, as "Sync Bazel changes" does, unless a sync is
+ * already running. Directories, invalid files and files outside the project are ignored.
  */
 class AssignFileToModuleFileEventSubmitter {
   /** Enqueues [files] and returns at once. Safe to call from any thread, including the EDT. */

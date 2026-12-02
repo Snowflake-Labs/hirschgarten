@@ -13,9 +13,11 @@ import kotlin.coroutines.cancellation.CancellationException
 /** The Snowflake state of one batch of file events. */
 @ApiStatus.Internal
 class SnowflakeFileEventBatch(events: List<SimplifiedFileEvent>) {
+  /** Events of the files that [org.jetbrains.bazel.workspace.AssignFileToModuleFileEventSubmitter] submitted. */
+  val externalEvents: List<SimplifiedFileEvent.ExternalCreate> = events.filterIsInstance<SimplifiedFileEvent.ExternalCreate>()
+
   /** Files that [org.jetbrains.bazel.workspace.AssignFileToModuleFileEventSubmitter] submitted. */
-  val externalPaths: Set<Path> =
-    events.filterIsInstance<SimplifiedFileEvent.ExternalCreate>().mapNotNullTo(hashSetOf()) { it.fileAdded }
+  val externalPaths: Set<Path> = externalEvents.mapNotNullTo(hashSetOf()) { it.fileAdded }
 
   val hasExternalEvents: Boolean get() = externalPaths.isNotEmpty()
 
@@ -116,6 +118,13 @@ class PartialSyncMetricsHolder {
 
     /** The batch was dropped, because a sync is in progress. The sync picks up the files. */
     const val OUTCOME_SYNC_IN_PROGRESS: String = "sync_in_progress"
+
+    /**
+     * Some submitted files ended up in no module, so a files-scoped partial sync was started for them, like
+     * "Sync Bazel changes" does. It replaces the resolution outcome. The sync reports its own [org.jetbrains.bazel.sync.status.FullSyncResult]
+     * with the `partial` scope.
+     */
+    const val OUTCOME_PARTIAL_SYNC_TRIGGERED: String = "partial_sync_triggered"
 
     /** The processing was cancelled, usually because a sync started. */
     const val OUTCOME_CANCELLED: String = "cancelled"

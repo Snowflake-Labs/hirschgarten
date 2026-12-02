@@ -18,7 +18,10 @@ import com.intellij.util.messages.Topic
  * @property targetQueryMs time of the Bazel query for the files that the BUILD file evaluation did not resolve, or
  *   null when no query ran.
  * @property unsyncedTargetFetchMs always null on 263: file event processing no longer fetches targets that are not
- *   synced yet. Such a file stays unassigned until the user runs "Sync Bazel changes" for its dirty BUILD file.
+ *   synced yet. For a submitted file in no module it starts a partial sync instead (outcome `partial_sync_triggered`)
+ *   and does not wait for it; that sync publishes a [org.jetbrains.bazel.sync.status.FullSyncResult] with the
+ *   `partial` scope and its duration. A VFS-created file of an unsynced target stays unassigned until the user runs
+ *   "Sync Bazel changes".
  */
 data class PartialSyncResult(
   val outcome: String,

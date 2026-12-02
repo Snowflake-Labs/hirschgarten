@@ -249,6 +249,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
       try {
         processingJob.join()
         snowflakeBatch.metrics.recordJobCompletion(processingJob) // Snowflake
+        snowflakeBatch.syncUnassignedExternalFiles(project, processingJob) // Snowflake: auto-sync submitted files in no module
       }
       finally {
         BazelTaskEventsService.getInstance(project).removeListener(taskId.taskGroupId)
