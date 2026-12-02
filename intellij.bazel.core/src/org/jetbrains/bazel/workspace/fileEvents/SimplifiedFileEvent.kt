@@ -107,6 +107,13 @@ sealed class SimplifiedFileEvent private constructor(
     constructor(originalEvent: VFileCreateEvent): this(originalEvent.path, originalEvent.file)
   }
 
+  /**
+   * Snowflake: a file that another plugin created and submitted through
+   * [org.jetbrains.bazel.workspace.AssignFileToModuleFileEventSubmitter], so that it is assigned to its module.
+   */
+  class ExternalCreate(file: VirtualFile)
+    : SimplifiedFileEvent(fileAdded = file.path, newVirtualFile = file)
+
   class CreateDirectory(originalEvent: VFileCreateEvent) :
     SimplifiedFileEvent(fileAdded = originalEvent.path, newVirtualFile = originalEvent.file)
 

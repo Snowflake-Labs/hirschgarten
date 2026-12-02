@@ -81,6 +81,13 @@ interface BazelFileEventProcessor {
   suspend fun enqueue(events: List<VFileEvent>): Deferred<BazelFileEventProcessorResult>
 
   /**
+   * Snowflake: enqueues [files] that another plugin created, as [SimplifiedFileEvent.ExternalCreate] events.
+   * They go through the same processing as VFS create events. See [org.jetbrains.bazel.workspace.AssignFileToModuleFileEventSubmitter].
+   */
+  suspend fun enqueueExternalFiles(files: List<VirtualFile>): Deferred<BazelFileEventProcessorResult> =
+    CompletableDeferred(BazelFileEventProcessorResult.EMPTY)
+
+  /**
    * Check if queue is empty and no events are being processed
    */
   fun isIdle(): Boolean
@@ -136,12 +143,22 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
             batches.add(moreEvents)
           }
         } while (moreEvents != null)
-        processEventsBatch(batches)
+        // Snowflake: publishes one PartialSyncResult per batch
+        withPartialSyncMetrics(project, batches.flatMap { it.events }) { snowflakeBatch ->
+          processEventsBatch(batches, snowflakeBatch)
+        }
       }
     }
   }
 
-  override suspend fun enqueue(events: List<VFileEvent>): Deferred<BazelFileEventProcessorResult> {
+  override suspend fun enqueue(events: List<VFileEvent>): Deferred<BazelFileEventProcessorResult> =
+    enqueueSimplified(events.mapNotNull { SimplifiedFileEvent.from(it) })
+
+  // Snowflake: external files take the same path as VFS events
+  override suspend fun enqueueExternalFiles(files: List<VirtualFile>): Deferred<BazelFileEventProcessorResult> =
+    enqueueSimplified(files.filter { it.isValid && !it.isDirectory }.map { SimplifiedFileEvent.ExternalCreate(it) })
+
+  private suspend fun enqueueSimplified(candidateEvents: List<SimplifiedFileEvent>): Deferred<BazelFileEventProcessorResult> {
     // if a project has no targets, there is no point in processing (also, it could interrupt the initial sync)
     targetUtils.awaitLoaded()
     if (targetUtils.getTotalTargetCount() == 0)
@@ -154,8 +171,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
 
     val fileIndex = ProjectRootManager.getInstance(project).fileIndex
     val fileManager = VirtualFileManager.getInstance()
-    val simplifiedEvents = events
-      .mapNotNull { SimplifiedFileEvent.from(it) }
+    val simplifiedEvents = candidateEvents
       .filter { it.shouldBeProcessed(project, projectRootPath) }
       .filter {
         readAction { !it.affectsExcludedFiles(fileIndex, fileManager) }
@@ -176,7 +192,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
 
   private val allowBazelQuery: Boolean get() = BazelFeatureFlags.queryBazelOnFileEvents
 
-  private suspend fun processEventsBatch(batches: List<EventsBatch>) {
+  private suspend fun processEventsBatch(batches: List<EventsBatch>, snowflakeBatch: SnowflakeFileEventBatch) {
     val jobManager = FileEventJobManager.getInstance(project)
     val lastSyncTaskGroupId = project.serviceAsync<ProjectSyncService>().lastSyncTaskId?.taskGroupId
     val taskGroupId = lastSyncTaskGroupId ?: TaskGroupId("file-event-" + Random.nextBytes(8).toHexString())
@@ -199,6 +215,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
               entityStorageDiff = entityStorageDiff,
               taskId = taskId,
               progressReporter = bazelReporter,
+              snowflakeBatch = snowflakeBatch,
             )
 
             val processed = processEventsBatchImpl(
@@ -209,6 +226,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
           }
         }
         catch (ex: Throwable) {
+          snowflakeBatch.metrics.recordProcessingFailure(ex) // Snowflake
           if (ex !is CancellationException)
             logger.error(ex)
           throw ex
@@ -219,15 +237,18 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
     try {
       if (processingJob == null) {
         // Cannot spawn job, most likely sync is in progress
+        snowflakeBatch.metrics.outcome = PartialSyncMetricsHolder.OUTCOME_SYNC_IN_PROGRESS // Snowflake
         return
       }
 
       // no need to start sync console task if no Bazel processing is allowed
-      if (allowBazelQuery) {
+      // Snowflake: external files may query Bazel even when the registry key is off
+      if (allowBazelQuery || snowflakeBatch.hasExternalEvents) {
         startSyncConsoleTask(project, processingJob, taskId)
       }
       try {
         processingJob.join()
+        snowflakeBatch.metrics.recordJobCompletion(processingJob) // Snowflake
       }
       finally {
         BazelTaskEventsService.getInstance(project).removeListener(taskId.taskGroupId)
@@ -468,21 +489,33 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
       val srcTargets = targets.filter { it.value.contains(StarlarkSrcsListEval.Kind.Srcs) }.map { it.key }
       if (srcTargets.isEmpty()) {
         // file is in resources only. Everything OK, skip it
+        // Snowflake: unless another plugin submitted it as a new source file, then resolve it like an unknown file
+        if (context.snowflakeBatch.resolveResourceOnlyMatch(file.path)) missingEvaluation.add(file)
         return@mapNotNull null
       }
 
       file.path to srcTargets
     }.toMap()
 
-    val queried: Map<Path, List<Label>> = if (missingEvaluation.isNotEmpty() && allowBazelQuery) {
-      logger.warn("Cannot evaluate targets for ${missingEvaluation.size} new files. Querying Bazel: ${missingEvaluation.take(3).joinToString()}")
+    // Snowflake: external files are queried even when the registry key is off
+    val toQuery = missingEvaluation.filter { context.snowflakeBatch.isQueryAllowed(it.path, allowBazelQuery) }
+    var queryResult: Map<Path, List<Label>>? = null
+    val queried: Map<Path, List<Label>> = if (toQuery.isNotEmpty()) {
+      logger.warn("Cannot evaluate targets for ${toQuery.size} new files. Querying Bazel: ${toQuery.take(3).joinToString()}")
       context.progressReporter.message(BazelPluginBundle.message("file.change.processing.step.query"))
-      queryTargetsForFile(project, missingEvaluation.map { it.path }, taskId) ?: emptyMap()
+      queryResult = context.snowflakeBatch.metrics.measureQuery { queryTargetsForFile(project, toQuery.map { it.path }, taskId) }
+      queryResult ?: emptyMap()
     } else {
       emptyMap()
     }
 
     val missingFiles: List<PathAndVFile> = missingEvaluation.filterNot { queried.containsKey(it.path) }
+    context.snowflakeBatch.metrics.recordResolution( // Snowflake
+      unresolvedByEvaluation = missingEvaluation.size,
+      queried = toQuery.size,
+      queryFailed = toQuery.isNotEmpty() && queryResult == null,
+      unresolved = missingFiles.size,
+    )
     if (missingFiles.isNotEmpty()) {
       logger.warn(
         "Cannot evaluate targets for ${missingFiles.size} new files. Show \"Sync Bazel changes\" button. " +
@@ -561,6 +594,7 @@ open class DefaultBazelFileEventProcessor(private val project: Project) : BazelF
     val entityStorageDiff: MutableEntityStorage,
     val taskId: TaskId,
     val progressReporter: BazelFileEventProgressReporter,
+    val snowflakeBatch: SnowflakeFileEventBatch = SnowflakeFileEventBatch(emptyList()), // Snowflake
   )
 }
 
