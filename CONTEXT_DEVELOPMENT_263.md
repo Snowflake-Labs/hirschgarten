@@ -5,7 +5,7 @@
 > handoff document between sessions. Only write a "Next step" when something is actionable *after*
 > a PR merges.
 
-## Current State (as of 2026-12-01)
+## Current State (as of 2026-12-02)
 
 ### Working Branch
 `development-263`, based on JetBrains `263` @ `c3adcccde` (2026-11-30). PRs are filed against
@@ -17,8 +17,9 @@ commits between the 261 fork point and `263`. It deleted the layers most fork co
 `TargetUtils`, `TargetsCacheStorage`, `Serialization.kt`, `TargetPersistenceLayerSyncHook`,
 `CollectProjectDetailsTask`, `PythonProjectSync`, and the old mapper's
 module/library split. Vanilla 263 already works for us functionally, so only the **performance
-optimizations** were carried over, each re-applied to the 263 design. Functional fork features were
-intentionally left out (see "Not ported" below).
+optimizations** were carried over at first, each re-applied to the 263 design. A second pass (2026-12-02)
+ported the functional fork features that are still needed (Snowjet hooks, testlib, Python fallback
+module, run-config tweaks). See "Not ported" for what was left out.
 
 ### Fork commits on this branch
 | Commit | What | Replaces 261 work |
@@ -29,6 +30,14 @@ intentionally left out (see "Not ported" below).
 | Prune SDK jars in pluginTests deps | two jars no longer in SDK 263.8311.4 | — |
 | Inherit the project SDK | `InheritedSdkDependency` for modules on the default JDK; project SDK set after `addJdkIfNeeded`; `cleanUpInvalidJdks` no longer clears it | 9026aed27, d1183a25d, ea6ddf3c7 |
 | Resolve JVM wrapper JDK home | `JvmWrapperJdkHomeResolver`, called from `JdkResolver.resolve()` | a4d018f77, 5912181d7, ea6ddf3c7 (symlink) |
+| Import shared run configs | `ShConfigurationType` path rewrite, every `blaze-user-flag`, before-run tasks (`SnowflakeRunConfigurationXml`) | 7d68a88de, 7dcd7e84c |
+| Select the temporary run config | `BaseRunnerAction` sets `selectedConfiguration` so Rerun uses it | ad0568353 |
+| Single-target JVM test flags | `--test_output=streamed --strategy=TestRunner=standalone --cache_test_results=no` unless set (`SingleTargetJvmTestFlags.kt`); 263's default is `--test_output=all` | f9a378ceb |
+| Testlib → owning test | `ExecutableTargetsIndexBuilder` lists the no-source test first for testlib sources (gutters); new files evaluated to a test macro join its testlib; testlib roots are test roots; "add dependency" falls back to the macro call (`TestlibTargets.kt`) | 50e3961b4, cd7884ad4, f67ccb41b |
+| `non_bazel_python_directories` | new section (`SnowflakeProjectViewSectionProvider`) → `NonBazelPythonDirectoriesSyncConfig` → fallback modules `<project>.python.<dir>` in `NonBazelPythonModules.kt` | 4847bbe89, 542d72909, 3351284e5, 48a843b40 |
+| Snowjet: `FullSyncResult` | published once per sync run after `finishSync` (`sync/status/FullSyncResultListener.kt`) | 6af1f56ba |
+| Snowjet: submitter + `PartialSyncResult` | `AssignFileToModuleFileEventSubmitter.submit` → `ExternalCreate` events in `BazelFileEventProcessor`; forced query for submitted files; one `PartialSyncResult` per batch (`PartialSyncMetrics.kt`) | c6d38723c, 18baa6588, b08bada74 (3), 6af1f56ba |
+| Snowjet: auto-sync submitted files | submitted files still in no module start one `ProjectSyncScope.Files(build = false)` sync per batch (`ExternalFileSync.kt`) | a53d329e8 (for submitted files only) |
 
 ### Superseded by upstream 263 (checked, nothing to port)
 - **Binary serializer / disabled TargetUtils save** (3f545920a, 088b3ab26): 263 has no JSON target
@@ -50,13 +59,27 @@ intentionally left out (see "Not ported" below).
 - **Most-common default JDK**: `JdkResolver` already picks the JDK by frequency and priority.
 - **Partial-sync guard on `defaultJdkName`**: importers run on the merged full snapshot.
 
-### Not ported (functional fork features; vanilla 263 covers or we chose to drop)
-Snowjet integration (`BazelFileEventSubmitter` EP, `ExternalCreate`, sync metrics topics),
-`AddFileToModuleAction`/`ModuleAssignmentUtils`, testlib remapping and test-source marking,
-the Python fallback module and `non_bazel_python_directories`, `ImportRunConfigurationsSyncHook`
-extensions, the `BaseRunnerAction` rerun fix, JVM test `--nocache_test_results`, `DebugHelper`, and
-nested `profiles_settings.xml` (#43). If Snowjet needs its EP on 263, it has to be re-designed against
-`BazelFileEventProcessor`.
+- **Nested `profiles_settings.xml`** (#43): 263 (371dc3a03) keeps the whole project store in the
+  root `.idea` (or the project view's chosen directory) with no custom macros, so nested scheme
+  files are read from there natively.
+
+### Not ported
+`AddFileToModuleAction`/`ModuleAssignmentUtils` (right-click "add file to module", including the
+`manual` metrics trigger) and `DebugHelper`.
+
+### Snowjet compatibility
+- Same FQNs and properties as 261: `org.jetbrains.bazel.workspace.AssignFileToModuleFileEventSubmitter.submit`,
+  `org.jetbrains.bazel.sync.status.FullSyncResultListener`/`FullSyncResult`,
+  `org.jetbrains.bazel.workspace.fileEvents.PartialSyncResultListener`/`PartialSyncResult`.
+- `FullSyncResultListener` lives in the `intellij.bazel.backend` content module and the others in
+  `intellij.bazel.core`. If `<depends>org.jetbrains.bazel</depends>` does not expose them, Snowjet needs
+  `<dependencies><module name="intellij.bazel.core"/><module name="intellij.bazel.backend"/></dependencies>`.
+  Not verified.
+- No longer produced: trigger `manual`, outcomes `query_ran_aspect` and `too_many_events`, and a
+  non-null `unsyncedTargetFetchMs`. New outcomes: `sync_in_progress`, `cancelled`,
+  `partial_sync_triggered`. A triggered sync reports its duration as a `FullSyncResult` with scope
+  `partial`.
+- `FullSyncResult.scope` is the *requested* scope: a Files sync promoted to full still says `partial`.
 
 ### JDK import: things to know
 - 263 resolves **one** project JDK (`JdkResolver`): bootclasspath > runtime > toolchain, most frequent
@@ -79,11 +102,15 @@ nested `profiles_settings.xml` (#43). If Snowjet needs its EP on 263, it has to 
   inspections, and `BazelCreateJavaClassActionAvailabilityOverrideTest` also fails. Move those files
   aside locally to run the rest. Select tests with
   `--test_env=JB_TEST_FILTER="<fq.Class>;<fq.Class>"`, not `--test_filter`.
+- Tests that open an editor fail with "Fontconfig head is null" on hosts without fontconfig. Add
+  `--test_env=LD_LIBRARY_PATH=<dir> --test_env=FONTCONFIG_FILE=<dir>/fonts.conf`, where `<dir>` (under
+  `$HOME`; the sandbox hides `/tmp`) holds `libfontconfig`/`libfreetype` and their deps plus a
+  `fonts.conf` pointing at a fonts dir. On the dev host: `/home/gguo/.cache/snowjet-fclib`, linking
+  CLion's remote-dev `selfcontained/lib`.
 - JUnit 5 skips `@Test` functions that return a value. Write `fun \`x\`(): Unit = timeoutRunBlocking { … }`.
 
 ### Repo Context
 - Snowflake fork of the JetBrains Bazel IntelliJ plugin (`hirschgarten`): `github.com/Snowflake-Labs/hirschgarten`
 - Upstream remote: `github.com/JetBrains/hirschgarten`, branch `263`
-- Snowflake-owned files on this branch: `sync/workspace/mapper/JavaIncrementalLibraryShards.kt`,
-  `java/intellij.bazel.java.sync/src/workspace/importer/JvmWrapperJdkHomeResolver.kt`. Edits to upstream
-  files are marked with `Snowflake:` comments.
+- Snowflake-owned files are named in the commit table above. Edits to upstream files are marked with
+  `Snowflake:` comments.
