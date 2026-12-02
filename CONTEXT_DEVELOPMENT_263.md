@@ -112,5 +112,6 @@ module, run-config tweaks). See "Not ported" for what was left out.
 ### Repo Context
 - Snowflake fork of the JetBrains Bazel IntelliJ plugin (`hirschgarten`): `github.com/Snowflake-Labs/hirschgarten`
 - Upstream remote: `github.com/JetBrains/hirschgarten`, branch `263`
+- Version: `INTELLIJ_BAZEL_VERSION` stays `<upstream>-sf0` until the first release to developers; bump the `sfN` suffix only from then on.
 - Snowflake-owned files are named in the commit table above. Edits to upstream files are marked with
   `Snowflake:` comments.
